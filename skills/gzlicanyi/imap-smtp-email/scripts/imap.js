@@ -232,14 +232,21 @@ async function checkEmails(mailbox = DEFAULT_MAILBOX, limit = 10, recentTime = n
       markSeen: false,
     };
 
-    const messages = await searchMessages(imap, searchCriteria, fetchOptions);
+    // Get UIDs first, take only the newest N to avoid fetching entire mailbox
+    const uids = await new Promise((resolve, reject) => {
+      imap.search(searchCriteria, (err, results) => err ? reject(err) : resolve(results || []));
+    });
+    const recentUids = uids.slice(-limit);
+    if (recentUids.length === 0) return [];
 
-    // Sort by date (newest first) - parse from message attributes
+    const messages = await searchMessages(imap, [['UID', ...recentUids]], fetchOptions);
+
+    // Sort by date (newest first)
     const sortedMessages = messages.sort((a, b) => {
       const dateA = a.attributes.date ? new Date(a.attributes.date) : new Date(0);
       const dateB = b.attributes.date ? new Date(b.attributes.date) : new Date(0);
       return dateB - dateA;
-    }).slice(0, limit);
+    });
 
     const results = [];
 
@@ -422,8 +429,16 @@ async function searchEmails(options) {
       markSeen: false,
     };
 
-    const messages = await searchMessages(imap, criteria, fetchOptions);
     const limit = parseInt(options.limit) || 20;
+
+    // Get UIDs first, take only the newest N to avoid fetching all matches
+    const uids = await new Promise((resolve, reject) => {
+      imap.search(criteria, (err, results) => err ? reject(err) : resolve(results || []));
+    });
+    const recentUids = uids.slice(-limit);
+    if (recentUids.length === 0) return [];
+
+    const messages = await searchMessages(imap, [['UID', ...recentUids]], fetchOptions);
     const results = [];
 
     // Sort by date (newest first)
@@ -431,7 +446,7 @@ async function searchEmails(options) {
       const dateA = a.attributes.date ? new Date(a.attributes.date) : new Date(0);
       const dateB = b.attributes.date ? new Date(b.attributes.date) : new Date(0);
       return dateB - dateA;
-    }).slice(0, limit);
+    });
 
     for (const item of sortedMessages) {
       const parsed = await parseEmail(item.body);
@@ -580,7 +595,7 @@ async function main() {
           options.mailbox || DEFAULT_MAILBOX,
           parseInt(options.limit) || 10,
           options.recent || null,
-          options.unseen === 'true' // if --unseen is set, only get unread messages
+          !!options.unseen // if --unseen is set, only get unread messages
         );
         break;
 
